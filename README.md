@@ -1,2 +1,0 @@
-# Oddskollen
-Odds på fotboll
