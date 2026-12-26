@@ -1,0 +1,500 @@
+<!DOCTYPE html>
+<html lang="sv">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#103049">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="OddsKollen">
+<title>OddsKollen 3.0</title>
+
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#0b1728;color:#e9f5ff;font:15px system-ui,-apple-system,sans-serif}
+header{background:#103c4d;padding:22px}
+h1{margin:0;font-size:26px}
+main{padding:14px;max-width:750px;margin:auto}
+.box{background:#192c43;padding:16px;border-radius:15px;margin-bottom:14px}
+h2{font-size:19px;margin-top:0}
+label{display:block;font-size:13px;color:#b7cbd9;margin:12px 0 5px}
+input,textarea{width:100%;padding:12px;border-radius:8px;background:#0e1c2e;color:white;border:1px solid #4c647b;font-size:16px}
+textarea{min-height:170px}
+.cols{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+button{border:0;background:#44d5ae;color:#062c2b;border-radius:9px;padding:13px;font-size:15px;font-weight:bold;margin:9px 5px 0 0}
+button:active{opacity:.75}
+.alt{background:#365a73;color:white}
+.muted{color:#b6c9d7;font-size:13px;line-height:1.5}
+.error{color:#ffd39d}
+.result{padding:13px;background:#0d2537;border-radius:10px;margin-top:10px;overflow-wrap:anywhere}
+table{width:100%;border-collapse:collapse}
+td,th{padding:8px 3px;border-bottom:1px solid #3b536a;text-align:left;font-size:13px}
+.green{color:#55e6ba;font-weight:bold}
+#status{padding:10px 15px;background:#503c27}
+</style>
+</head>
+
+<body>
+
+<header>
+<h1>⚽ OddsKollen 3.0</h1>
+<p>Odds · Historik · H2H · Simulering · Stryktipset</p>
+</header>
+
+<div id="status">⏳ Startar appen...</div>
+
+<main>
+
+<section class="box">
+<h2>⚽ 1. Matchanalys</h2>
+
+<label>Hemmalag</label>
+<input id="home" value="Newcastle">
+
+<label>Bortalag</label>
+<input id="away" value="Manchester City">
+
+<div class="cols">
+<div>
+<label>Odds 1</label>
+<input id="o1" value="4,00" inputmode="decimal">
+</div>
+<div>
+<label>Odds X</label>
+<input id="ox" value="4,20" inputmode="decimal">
+</div>
+<div>
+<label>Odds 2</label>
+<input id="o2" value="1,88" inputmode="decimal">
+</div>
+</div>
+
+<button id="analyze">📊 Analysera</button>
+<button id="simulate" class="alt">🎲 Simulera 100 000</button>
+
+<div id="analysis"></div>
+<div id="simulation"></div>
+</section>
+
+<section class="box">
+<h2>📚 2. Historiska matcher</h2>
+
+<p class="muted">
+Importera tidigare matcher som CSV.
+Kolumnerna ska vara:
+date,home,away,home_goals,away_goals
+</p>
+
+<input type="file" id="csv" accept=".csv,text/csv">
+
+<button id="demo" class="alt">Ladda demohistorik</button>
+<button id="export" class="alt">Exportera historik</button>
+
+<div id="historyInfo"></div>
+<div id="historyAnalysis"></div>
+</section>
+
+<section class="box">
+<h2>🏆 3. Stryktipset 192 kr</h2>
+
+<p class="muted">
+Ange exakt 13 matcher. En match per rad.
+Använd semikolon mellan matchnamn och odds.
+</p>
+
+<textarea id="coupon" placeholder="Newcastle - Manchester City;4,00;4,20;1,88"></textarea>
+
+<button id="optimize">🎯 Optimera 192 rader</button>
+
+<div id="system"></div>
+</section>
+
+<section class="box">
+<h2>ℹ️ Om modellen</h2>
+<p class="muted">
+Appen räknar om decimalodds till sannolikheter
+och normaliserar dem till 100 %.
+Historisk form och inbördes möten visas separat.
+De ändrar inte automatiskt oddsprognosen.
+</p>
+<p class="muted">
+Appen hämtar inte liveodds, skador eller matcher
+automatiskt från internet. Historiska resultat
+måste importeras.
+</p>
+<p class="muted">
+Simuleringar är inte garantier för framtida resultat.
+</p>
+</section>
+
+</main>
+
+<script>
+(function(){
+"use strict";
+
+const $ = id => document.getElementById(id);
+const S = ["1","X","2"];
+
+function n(value){
+  const text=String(value).trim().replace(/\s/g,"").replace(",",".");
+  if(!text) return NaN;
+  return Number(text);
+}
+
+function f(value,decimals=2){
+  return Number(value).toFixed(decimals).replace(".",",");
+}
+
+function escapeHTML(text){
+  return String(text).replace(/[&<>"']/g,c=>({
+    "&":"&",
+    "<":"<",
+    ">":">",
+    '"':""",
+    "'":"'"
+  }[c]));
+}
+
+function prob(odds){
+  if(odds.length!==3 || odds.some(x=>!Number.isFinite(x)||x<=1)){
+    throw Error("Ange tre giltiga decimalodds större än 1.");
+  }
+  const raw=odds.map(x=>1/x);
+  const total=raw.reduce((a,b)=>a+b,0);
+  return raw.map(x=>x/total);
+}
+
+function getOdds(){
+  return [n($("o1").value),n($("ox").value),n($("o2").value)];
+}
+
+function getMatch(){
+  return $("home").value.trim()+" - "+$("away").value.trim();
+}
+
+function calculate(){
+  const odds=getOdds();
+  const p=prob(odds);
+  const margin=(odds.reduce((a,x)=>a+1/x,0)-1)*100;
+  const favorite=p.indexOf(Math.max(...p));
+
+  $("analysis").innerHTML=`
+    <div class="result">
+      <h3>${escapeHTML(getMatch())}</h3>
+      <table>
+        <tr><th>Utfall</th><th>Sannolikhet</th><th>Rättvist odds</th></tr>
+        ${S.map((s,i)=>`
+          <tr>
+            <td>${s}</td>
+            <td>${f(p[i]*100)} %</td>
+            <td>${f(1/p[i])}</td>
+          </tr>
+        `).join("")}
+      </table>
+      <p class="green">Favorit: ${S[favorite]}</p>
+      <p>Spelbolagets marginal: ${f(margin)} %</p>
+    </div>
+  `;
+
+  showHistoryAnalysis();
+  return p;
+}
+
+$("analyze").onclick=()=>{
+  try{
+    calculate();
+  }catch(e){
+    $("analysis").textContent="Fel: "+e.message;
+  }
+};
+
+$("simulate").onclick=()=>{
+  try{
+    const p=calculate();
+    const counts=[0,0,0];
+    const N=100000;
+
+    for(let i=0;i<N;i++){
+      const r=Math.random();
+      const index=r<p[0]?0:r<p[0]+p[1]?1:2;
+      counts[index]++;
+    }
+
+    $("simulation").innerHTML=`
+      <div class="result">
+        <h3>🎲 100 000 simuleringar</h3>
+        ${S.map((s,i)=>`
+          <p>${s}: ${counts[i]} utfall
+          (${f(counts[i]/N*100)} %)</p>
+        `).join("")}
+      </div>
+    `;
+  }catch(e){
+    $("simulation").textContent="Fel: "+e.message;
+  }
+};
+
+let history=[];
+
+try{
+  const saved=JSON.parse(localStorage.getItem("odds_history")||"[]");
+  if(Array.isArray(saved)) history=saved;
+}catch(e){}
+
+function saveHistory(){
+  try{
+    localStorage.setItem("odds_history",JSON.stringify(history));
+  }catch(e){
+    $("historyInfo").textContent="Kunde inte spara historiken lokalt.";
+  }
+}
+
+function showHistory(){
+  $("historyInfo").innerHTML=`
+    <div class="result">
+      Sparade matcher: <strong>${history.length}</strong>
+    </div>
+  `;
+  showHistoryAnalysis();
+}
+
+function matchesFor(team){
+  const key=team.trim().toLowerCase();
+  return history.filter(m=>
+    m.home.toLowerCase()===key ||
+    m.away.toLowerCase()===key
+  ).sort((a,b)=>b.date.localeCompare(a.date));
+}
+
+function teamStats(team){
+  const games=matchesFor(team).slice(0,10);
+  let wins=0,draws=0,losses=0,gf=0,ga=0;
+
+  for(const m of games){
+    const home=m.home.toLowerCase()===team.trim().toLowerCase();
+    const scored=home?m.hg:m.ag;
+    const conceded=home?m.ag:m.hg;
+
+    gf+=scored;
+    ga+=conceded;
+
+    if(scored>conceded) wins++;
+    else if(scored===conceded) draws++;
+    else losses++;
+  }
+
+  return {games:games.length,wins,draws,losses,gf,ga};
+}
+
+function showHistoryAnalysis(){
+  const home=$("home").value.trim();
+  const away=$("away").value.trim();
+
+  if(!home||!away||!history.length){
+    $("historyAnalysis").textContent="";
+    return;
+  }
+
+  const a=teamStats(home);
+  const b=teamStats(away);
+
+  const h2h=history.filter(m=>
+    (m.home.toLowerCase()===home.toLowerCase() &&
+     m.away.toLowerCase()===away.toLowerCase()) ||
+    (m.home.toLowerCase()===away.toLowerCase() &&
+     m.away.toLowerCase()===home.toLowerCase())
+  ).sort((x,y)=>y.date.localeCompare(x.date)).slice(0,10);
+
+  $("historyAnalysis").innerHTML=`
+    <div class="result">
+      <h3>📈 Form senaste 10 registrerade matcher</h3>
+      <p><strong>${escapeHTML(home)}</strong>:
+      ${a.wins} vinster, ${a.draws} oavgjorda,
+      ${a.losses} förluster (${a.games} matcher).
+      Mål: ${a.gf}-${a.ga}</p>
+
+      <p><strong>${escapeHTML(away)}</strong>:
+      ${b.wins} vinster, ${b.draws} oavgjorda,
+      ${b.losses} förluster (${b.games} matcher).
+      Mål: ${b.gf}-${b.ga}</p>
+
+      <h3>🤝 Tidigare möten</h3>
+      ${h2h.length?h2h.map(m=>`
+        <p>${escapeHTML(m.date)}:
+        ${escapeHTML(m.home)} ${m.hg}-${m.ag}
+        ${escapeHTML(m.away)}</p>
+      `).join(""):"Inga tidigare möten i historiken."}
+    </div>
+  `;
+}
+
+$("csv").onchange=async event=>{
+  try{
+    const file=event.target.files[0];
+    if(!file)return;
+
+    const text=await file.text();
+    const lines=text.replace(/^\uFEFF/,"").trim().split(/\r?\n/);
+    const header=lines.shift().split(",").map(x=>x.trim());
+
+    const required=["date","home","away","home_goals","away_goals"];
+    if(required.some(x=>!header.includes(x))){
+      throw Error("CSV-filen saknar obligatoriska kolumner.");
+    }
+
+    const imported=[];
+
+    for(const line of lines){
+      if(!line.trim())continue;
+
+      const fields=line.split(",");
+      const get=name=>fields[header.indexOf(name)]?.trim()||"";
+
+      const hg=Number(get("home_goals"));
+      const ag=Number(get("away_goals"));
+
+      if(!get("date")||!get("home")||!get("away")||
+         !Number.isInteger(hg)||!Number.isInteger(ag)||
+         hg<0||ag<0){
+        throw Error("Ogiltig matchrad i CSV-filen.");
+      }
+
+      imported.push({
+        date:get("date"),
+        home:get("home"),
+        away:get("away"),
+        hg,ag
+      });
+    }
+
+    history=imported;
+    saveHistory();
+    showHistory();
+
+  }catch(e){
+    $("historyInfo").textContent="Importfel: "+e.message;
+  }
+};
+
+$("demo").onclick=()=>{
+  history=[
+    {date:"2025-01-01",home:"Newcastle",away:"Manchester City",hg:1,ag:2},
+    {date:"2025-02-01",home:"Manchester City",away:"Newcastle",hg:2,ag:2},
+    {date:"2025-03-01",home:"Newcastle",away:"Chelsea",hg:2,ag:0}
+  ];
+  saveHistory();
+  showHistory();
+};
+
+$("export").onclick=()=>{
+  const csv="date,home,away,home_goals,away_goals\n"+
+    history.map(m=>[
+      m.date,m.home,m.away,m.hg,m.ag
+    ].join(",")).join("\n");
+
+  const blob=new Blob([csv],{type:"text/csv;charset=utf-8"});
+  const url=URL.createObjectURL(blob);
+  const a=document.createElement("a");
+  a.href=url;
+  a.download="historik.csv";
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(()=>URL.revokeObjectURL(url),1000);
+};
+
+$("optimize").onclick=()=>{
+  try{
+    const rows=$("coupon").value.trim()
+      .split(/\r?\n/).filter(Boolean);
+
+    if(rows.length!==13){
+      throw Error("Ange exakt 13 matcher.");
+    }
+
+    const data=rows.map(line=>{
+      const a=line.split(";");
+      if(a.length!==4){
+        throw Error("Format: Match;odds1;oddsX;odds2");
+      }
+      return {
+        name:a[0],
+        p:prob(a.slice(1).map(n))
+      };
+    });
+
+    const options=data.map(m=>{
+      const ix=[0,1,2].sort((a,b)=>m.p[b]-m.p[a]);
+      return [
+        {p:m.p[ix[0]],s:S[ix[0]]},
+        {
+          p:m.p[ix[0]]+m.p[ix[1]],
+          s:ix.slice(0,2).sort().map(i=>S[i]).join("")
+        },
+        {p:1,s:"1X2"}
+      ];
+    });
+
+    let best={p:-1};
+
+    // 192 = 3 * 2^6
+    // En helgardering och sex halvgarderingar.
+    for(let full=0;full<13;full++){
+      const others=[...Array(13).keys()].filter(i=>i!==full);
+
+      for(let mask=0;mask<(1<<12);mask++){
+        let bits=0;
+        for(let x=mask;x;x&=x-1)bits++;
+        if(bits!==6)continue;
+
+        let picks=[];
+        let score=1;
+
+        for(let i=0;i<13;i++){
+          const j=others.indexOf(i);
+          const type=i===full?2:
+            (j>=0&&(mask&(1<<j)))?1:0;
+
+          const option=options[i][type];
+          score*=option.p;
+          picks.push(option.s);
+        }
+
+        if(score>best.p){
+          best={p:score,picks};
+        }
+      }
+    }
+
+    $("system").innerHTML=`
+      <div class="result">
+        <h3 class="green">✅ 192 rader · 192 kr</h3>
+        <p>${best.picks.join(" - ")}</p>
+        <p class="muted">
+          Modellchans till 13 rätt:
+          ${f(best.p*100,3)} %.
+        </p>
+        <p class="muted">
+          Beräkningen förutsätter att de
+          oddsbaserade sannolikheterna stämmer
+          och att matchutfallen är oberoende.
+        </p>
+      </div>
+    `;
+
+  }catch(e){
+    $("system").textContent="Fel: "+e.message;
+  }
+};
+
+$("status").textContent="✅ OddsKollen är igång!";
+$("status").style.background="#14634d";
+
+showHistory();
+calculate();
+
+})();
+</script>
+
+</body>
+</html>
